@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Circuite Electrice VR - Experienta Interactiva</title>
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <style>
+    #hint-msg {
+      position: fixed; bottom: 80px; right: 20px; z-index: 999;
+      background: rgba(180,0,0,0.92); color: #fff;
+      padding: 14px 20px; border-radius: 10px;
+      font-family: 'Segoe UI', sans-serif; font-size: 15px;
+      max-width: 270px; border: 2px solid #ff6666;
+      line-height: 1.5; text-align: center;
+      animation: fadeHint 15s forwards;
+    }
+    @keyframes fadeHint {
+      0%   { opacity: 1; }
+      80%  { opacity: 1; }
+      100% { opacity: 0; pointer-events: none; }
+    }
+    .info-overlay {
+      position: fixed; top: 10px; left: 10px; z-index: 999;
+      background: rgba(13,27,42,0.9); color: #BEE9E8; padding: 15px 20px;
+      border-radius: 10px; font-family: 'Segoe UI', sans-serif; font-size: 14px;
+      max-width: 350px; border: 1px solid #5FA8D3;
+    }
+    .info-overlay h3 { margin: 0 0 5px 0; color: #5FA8D3; font-size: 16px; }
+    .info-overlay p { margin: 0; line-height: 1.4; }
+    #voltage-display {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      z-index: 999; background: rgba(13,27,42,0.95); color: #5FA8D3;
+      padding: 10px 30px; border-radius: 25px; font-family: 'Segoe UI', sans-serif;
+      font-size: 20px; font-weight: bold; border: 2px solid #5FA8D3;
+      text-align: center;
+    }
+    #exploded-msg {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+      z-index: 1000; background: rgba(230,57,70,0.95); color: white;
+      padding: 30px 50px; border-radius: 15px; font-family: 'Segoe UI', sans-serif;
+      font-size: 28px; font-weight: bold; display: none; text-align: center;
+      border: 3px solid #FFD700;
+    }
+    #exploded-msg small { display: block; font-size: 14px; font-weight: normal; margin-top: 8px; color: #FFD700; }
+  </style>
+
+  <script>
+    AFRAME.registerComponent('circuit-manager', {
+      init: function () {
+        this.circuitOn = false;
+        this.voltage = 0;
+        this.exploded = false;
+        this.maxVoltage = 12;
+        this.dangerVoltage = 10;
+        this.activePanel = null;
+
+        this.voltDisplay = document.getElementById('voltage-display');
+        this.explodedMsg = document.getElementById('exploded-msg');
+        this.switchLever = document.getElementById('switch-lever');
+        this.switchLabel = document.getElementById('switch-label');
+        this.bulbGlass = document.getElementById('bulb-glass');
+        this.bulbInner = document.getElementById('bulb-inner');
+        this.bulbLight = document.getElementById('bulb-light');
+        this.filament = document.getElementById('filament');
+        this.explosion = document.getElementById('explosion');
+        this.potLabel = document.getElementById('pot-label');
+        this.potPointer = document.getElementById('pot-pointer');
+        this.electronContainer = document.getElementById('electrons');
+        
+        this.panels = {
+          battery: document.getElementById('battery-info'),
+          switch: document.getElementById('switch-info'),
+          potentiometer: document.getElementById('pot-info'),
+          bulb: document.getElementById('bulb-info')
+        };
+
+        this.electrons = Array.from(document.querySelectorAll('.electron'));
+        this.electronProgress = this.electrons.map((_, i) => i / this.electrons.length);
+        this.glassShards = Array.from(document.querySelectorAll('.glass-shard'));
+        this.filamentBroken = document.getElementById('filament-broken');
+
+        this.electronPath = [
+          { x: -2.5, y: 0.88, z: -2   },
+          { x: -2.5, y: 0.88, z: -1   },
+          { x: -0.5, y: 0.88, z: -1   },
+          { x:  1.5, y: 0.88, z: -1   },
+          { x:  2.5, y: 0.88, z: -1   },
+          { x:  2.5, y: 0.88, z: -2   },
+          { x:  2.5, y: 0.88, z: -3   },
+          { x: -2.5, y: 0.88, z: -3   },
+        ];
+
+        window.circuitCtrl = this;
+      },
+
+      tick: function (time, timeDelta) {
+        this.animateElectrons(timeDelta);
+      },
+
+      onSwitchClick: function() {
+        if (this.exploded) { this.resetCircuit(); return; }
+        this.circuitOn = !this.circuitOn;
+        this.switchLever.setAttribute('rotation', this.circuitOn ? '0 0 45' : '0 0 -45');
+        this.switchLever.setAttribute('color', this.circuitOn ? '#2d6a4f' : '#e63946');
+        this.switchLabel.setAttribute('value', this.circuitOn ? 'ON' : 'OFF');
+        this.switchLabel.setAttribute('color', this.circuitOn ? '#2d6a4f' : '#e63946');
+        this.updateCircuit();
+      },
+
+      changeVoltage: function(amount) {
+        if (this.exploded) return;
+        this.voltage = Math.max(0, Math.min(this.voltage + amount, this.maxVoltage));
+        this.updateCircuit();
+      },
+
+      togglePanel: function(name) {
+        if (this.activePanel === name) {
+          this.panels[name].setAttribute('visible', false);
+          this.activePanel = null;
+        } else {
+          Object.values(this.panels).forEach(p => p.setAttribute('visible', false));
+          this.panels[name].setAttribute('visible', true);
+          this.activePanel = name;
+        }
+      },
+
+      updateCircuit: function() {
+        let effectiveVoltage = this.circuitOn ? this.voltage : 0;
+        let ratio = effectiveVoltage / this.maxVoltage;
+        let status = this.exploded ? 'EXPLODAT!' : (this.circuitOn ? 'INCHIS (ON)' : 'DESCHIS (OFF)');
+        
+        this.voltDisplay.textContent = `Tensiune: ${this.voltage.toFixed(1)}V | Circuit: ${status}`;
+        this.potLabel.setAttribute('value', `${this.voltage.toFixed(1)}V`);
+
+        let angle = (this.voltage / this.maxVoltage) * 270 - 135;
+        this.potPointer.setAttribute('rotation', `0 0 ${-angle}`);
+
+        if (this.exploded) return;
+
+        if (this.circuitOn) {
+          // Bec aprins: shader flat - culoare directa galbena/portocalie/rosie
+          let hexColor = ratio > 0.7 ? '#FF4400' : (ratio > 0.4 ? '#FF9900' : '#FFD700');
+          let opacity = 0.75 + ratio * 0.2;
+          let lightIntensity = 0.5 + ratio * 3.5;
+
+          // shader flat = vizibil direct, fara dependenta de lumina
+          this.bulbGlass.setAttribute('material', `shader: flat; color: ${hexColor}`);
+          this.bulbLight.setAttribute('intensity', lightIntensity);
+          this.bulbLight.setAttribute('color', hexColor);
+
+          this.filament.querySelectorAll('a-box').forEach(box => {
+            box.setAttribute('material', `shader: flat; color: ${hexColor}`);
+          });
+        } else {
+          // Bec stins: opac, culoare albastru-alb, garantat vizibil
+          this.bulbGlass.setAttribute('material', 'shader: flat; color: #a8d5e8');
+          this.bulbLight.setAttribute('intensity', 0);
+          this.filament.querySelectorAll('a-box').forEach(box => {
+            box.setAttribute('material', 'color: #aaaaaa; emissive: #000000; emissiveIntensity: 0');
+          });
+        }
+
+        if (this.circuitOn && this.voltage >= this.dangerVoltage) {
+          this.explodeBulb();
+        }
+
+        if (this.voltage >= 7.5) {
+          this.voltDisplay.style.borderColor = '#e63946';
+          this.voltDisplay.style.color = '#e63946';
+        } else {
+          this.voltDisplay.style.borderColor = '#5FA8D3';
+          this.voltDisplay.style.color = '#5FA8D3';
+        }
+      },
+
+      explodeBulb: function() {
+        this.exploded = true;
+
+        // 1. Flash alb orbitor - becul se umfla si explodeaza
+        this.bulbGlass.setAttribute('material', 'color: #ffffff; opacity: 1.0; transparent: false; side: double; metalness: 0.0; roughness: 0.0; emissive: #ffffff; emissiveIntensity: 8;');
+        this.bulbGlass.setAttribute('animation__scale', 'property: scale; from: 1 1 1; to: 1.6 1.6 1.6; dur: 120; easing: easeOutQuad');
+        this.bulbLight.setAttribute('intensity', 10);
+        this.bulbLight.setAttribute('color', '#ffffff');
+
+        // Filamentul devine alb-incandescent
+        this.filament.querySelectorAll('a-box').forEach(box => {
+          box.setAttribute('material', 'color: #ffffff; emissive: #ffffff; emissiveIntensity: 8');
+        });
+
+        // 2. Dupa 120ms: ascunde becul original, arata explozia cu cioburi
+        setTimeout(() => {
+          this.bulbGlass.setAttribute('visible', false);
+          this.filament.setAttribute('visible', false);
+          this.explosion.setAttribute('visible', true);
+          this.bulbLight.setAttribute('intensity', 8);
+          this.bulbLight.setAttribute('color', '#FF6600');
+
+          // Scantei zboara in toate directiile
+          let sparks = this.explosion.querySelectorAll('.spark');
+          sparks.forEach((spark, i) => {
+            let angle = (i / sparks.length) * Math.PI * 2;
+            let dist = 0.6 + Math.random() * 1.8;
+            spark.setAttribute('position', '0 0 0');
+            spark.setAttribute('animation', `property: position; to: ${(Math.cos(angle)*dist).toFixed(2)} ${(0.3+Math.random()*2.0).toFixed(2)} ${(Math.sin(angle)*dist).toFixed(2)}; dur: 700; easing: easeOutQuad`);
+            spark.setAttribute('animation__fade', 'property: material.opacity; from: 1; to: 0; dur: 1000; delay: 200');
+          });
+
+          // Cioburi de sticla zboara incet in afara
+          this.glassShards.forEach((shard, i) => {
+            let angle = (i / this.glassShards.length) * Math.PI * 2 + Math.random() * 0.5;
+            let dist = 0.4 + Math.random() * 1.2;
+            let rise = 0.2 + Math.random() * 1.0;
+            let rot = Math.random() * 360;
+            shard.setAttribute('position', '0 0 0');
+            shard.setAttribute('animation', `property: position; to: ${(Math.cos(angle)*dist).toFixed(2)} ${rise.toFixed(2)} ${(Math.sin(angle)*dist).toFixed(2)}; dur: 900; easing: easeOutQuad`);
+            shard.setAttribute('animation__rot', `property: rotation; to: ${rot} ${rot} ${rot}; dur: 900`);
+            shard.setAttribute('animation__fade', 'property: material.opacity; from: 0.85; to: 0; dur: 1400; delay: 300');
+          });
+
+          // Filamentul rupt ramane vizibil scurt, cu animatie de disparitie
+          if (this.filamentBroken) {
+            this.filamentBroken.querySelectorAll('a-box').forEach((box, i) => {
+              box.setAttribute('animation__fade', `property: material.emissiveIntensity; from: 3; to: 0; dur: 600; delay: ${i * 80}`);
+            });
+          }
+        }, 120);
+
+        // 3. Fum
+        setTimeout(() => {
+          document.getElementById('smoke1').setAttribute('animation', 'property: position; to: 0 2.5 0; dur: 2000; easing: easeOutQuad');
+          document.getElementById('smoke1').setAttribute('animation__scale', 'property: scale; to: 4 4 4; dur: 2000');
+          document.getElementById('smoke1').setAttribute('animation__fade', 'property: material.opacity; to: 0; dur: 2500');
+          document.getElementById('smoke2').setAttribute('animation', 'property: position; to: 0.5 3.0 0.3; dur: 2500; easing: easeOutQuad');
+          document.getElementById('smoke2').setAttribute('animation__scale', 'property: scale; to: 3.5 3.5 3.5; dur: 2500');
+          document.getElementById('smoke2').setAttribute('animation__fade', 'property: material.opacity; to: 0; dur: 3000');
+        }, 200);
+
+        // 4. Lumina se stinge treptat
+        setTimeout(() => { this.bulbLight.setAttribute('intensity', 2); }, 300);
+        setTimeout(() => { this.bulbLight.setAttribute('intensity', 0); }, 700);
+
+        this.explodedMsg.style.display = 'block';
+        this.voltDisplay.textContent = `Tensiune: ${this.voltage.toFixed(1)}V | Circuit: EXPLODAT!`;
+        this.voltDisplay.style.borderColor = '#e63946';
+        this.voltDisplay.style.color = '#e63946';
+      },
+
+      resetCircuit: function() {
+        this.exploded = false;
+        this.circuitOn = false;
+        this.voltage = 0;
+
+        this.bulbGlass.setAttribute('visible', true);
+        this.bulbGlass.removeAttribute('animation__scale');
+        this.filament.setAttribute('visible', true);
+        this.explosion.setAttribute('visible', false);
+        this.bulbGlass.setAttribute('material', 'shader: flat; color: #a8d5e8');
+        this.bulbGlass.setAttribute('scale', '1 1 1');
+        this.bulbLight.setAttribute('intensity', 0);
+        this.filament.querySelectorAll('a-box').forEach(box => {
+          box.setAttribute('material', 'color: #aaaaaa; emissive: #000000; emissiveIntensity: 0');
+        });
+
+        this.switchLever.setAttribute('rotation', '0 0 -45');
+        this.switchLever.setAttribute('color', '#e63946');
+        this.switchLabel.setAttribute('value', 'OFF');
+        this.switchLabel.setAttribute('color', '#e63946');
+
+        this.explodedMsg.style.display = 'none';
+
+        this.explosion.querySelectorAll('.spark').forEach(s => {
+          s.removeAttribute('animation'); s.removeAttribute('animation__fade');
+          s.setAttribute('material', 'opacity: 1'); s.setAttribute('position', '0 0 0');
+        });
+
+        // Reset cioburi sticla
+        this.glassShards.forEach(s => {
+          ['animation', 'animation__rot', 'animation__fade'].forEach(a => s.removeAttribute(a));
+          s.setAttribute('position', '0 0 0');
+          s.setAttribute('material', 'opacity: 0.85');
+        });
+
+        // Reset filament rupt
+        if (this.filamentBroken) {
+          this.filamentBroken.querySelectorAll('a-box').forEach(box => {
+            box.removeAttribute('animation__fade');
+            box.setAttribute('material', 'color: #ffffff; emissive: #ffffff; emissiveIntensity: 3');
+          });
+        }
+
+        let s1 = document.getElementById('smoke1'); let s2 = document.getElementById('smoke2');
+        ['animation', 'animation__scale', 'animation__fade'].forEach(a => { s1.removeAttribute(a); s2.removeAttribute(a); });
+        s1.setAttribute('position', '0 0.5 0'); s1.setAttribute('scale', '1 1 1'); s1.setAttribute('material', 'opacity: 0.6');
+        s2.setAttribute('position', '0.2 0.8 0.1'); s2.setAttribute('scale', '1 1 1'); s2.setAttribute('material', 'opacity: 0.5');
+
+        this.updateCircuit();
+      },
+
+      animateElectrons: function(dt) {
+        if (!this.circuitOn || this.exploded || this.voltage === 0) {
+          if (this.electronContainer.getAttribute('visible') !== false) {
+            this.electronContainer.setAttribute('visible', false);
+          }
+          return;
+        }
+
+        this.electronContainer.setAttribute('visible', true);
+        let speed = 0.0002 + 0.0005 * (this.voltage / this.maxVoltage);
+        let totalSeg = this.electronPath.length;
+
+        this.electrons.forEach((el, i) => {
+          this.electronProgress[i] += speed * dt;
+          if (this.electronProgress[i] >= 1) this.electronProgress[i] -= 1;
+
+          let pathPos = this.electronProgress[i] * totalSeg;
+          let segIdx = Math.floor(pathPos) % totalSeg;
+          let segFrac = pathPos - segIdx;
+
+          let from = this.electronPath[segIdx];
+          let to = this.electronPath[(segIdx + 1) % totalSeg];
+
+          el.object3D.position.set(
+            from.x + (to.x - from.x) * segFrac,
+            from.y + (to.y - from.y) * segFrac,
+            from.z + (to.z - from.z) * segFrac
+          );
+        });
+      }
+    });
+
+    AFRAME.registerComponent('interactable', {
+      schema: { action: { type: 'string' } },
+      init: function () {
+        this.el.addEventListener('click', () => {
+          if (!window.circuitCtrl) return;
+          switch (this.data.action) {
+            case 'switch': window.circuitCtrl.onSwitchClick(); break;
+            case 'plus': window.circuitCtrl.changeVoltage(1.5); break;
+            case 'minus': window.circuitCtrl.changeVoltage(-1.5); break;
+            case 'panel-battery': window.circuitCtrl.togglePanel('battery'); break;
+            case 'panel-pot': window.circuitCtrl.togglePanel('potentiometer'); break;
+            case 'panel-bulb': window.circuitCtrl.togglePanel('bulb'); break;
+          }
+        });
+      }
+    });
+  </script>
+</head>
+<body>
+  <div class="info-overlay">
+    <h3>⚡ Circuite Electrice VR</h3>
+    <p>Click pe componente pentru explicatii.<br>
+    Foloseste <b>+/-</b> pentru tensiune.<br>
+    Click pe <b>intrerupator</b> pentru ON/OFF.</p>
+  </div>
+  <div id="hint-msg">
+    👆 Apasa <b>maneta</b> intrerupatorului,<br>
+    apoi apasa butonul <b style="color:#ffaaaa">+</b> de mai multe ori<br>
+    si vezi ce se intampla! ⚡
+  </div>
+  <div id="voltage-display">Tensiune: 0.0V | Circuit: DESCHIS (OFF)</div>
+  <div id="exploded-msg">💥 BECUL A EXPLODAT! 💥<small>Tensiunea prea mare a ars filamentul! Click pe intrerupator pentru reset.</small></div>
+
+  <a-scene background="color: #0a0f1a"
+           circuit-manager
+           cursor="rayOrigin: mouse"
+           raycaster="objects: .clickable; recursive: true">
+
+    <a-light type="ambient" color="#334" intensity="0.5"></a-light>
+    <a-light type="directional" position="2 4 1" color="#fff" intensity="0.6"></a-light>
+    <a-sky color="#0D1B2A"></a-sky>
+
+    <a-box position="0 0.8 -2" width="8" height="0.1" depth="4" color="#1a2a3a" material="metalness: 0.3; roughness: 0.7"></a-box>
+    <a-text value="CIRCUITE ELECTRICE" position="0 4.5 -5" align="center" color="#5FA8D3" width="12" font="mozillavr"></a-text>
+
+    <a-box position="0 0.88 -3" width="5" height="0.05" depth="0.05" color="#c55a11" material="metalness: 0.8; roughness: 0.2"></a-box>
+    <a-box position="0 0.88 -1" width="5" height="0.05" depth="0.05" color="#c55a11" material="metalness: 0.8; roughness: 0.2"></a-box>
+    <a-box position="-2.5 0.88 -2" width="0.05" height="0.05" depth="2" color="#c55a11" material="metalness: 0.8"></a-box>
+    <a-box position="2.5 0.88 -2" width="0.05" height="0.05" depth="2" color="#c55a11" material="metalness: 0.8"></a-box>
+
+    <a-entity id="battery" position="-2.5 1.3 -2">
+      <a-cylinder id="battery-hit" class="clickable" interactable="action: panel-battery" radius="0.5" height="1.5" material="opacity: 0.001; transparent: true; side: double"></a-cylinder>
+      <a-cylinder radius="0.3" height="0.8" color="#2d6a4f" material="metalness: 0.4; roughness: 0.6"></a-cylinder>
+      <a-cylinder radius="0.1" height="0.15" position="0 0.45 0" color="#e63946"></a-cylinder>
+      <a-cylinder radius="0.12" height="0.05" position="0 -0.42 0" color="#333"></a-cylinder>
+      <a-text value="+" position="0.05 0.55 0.01" color="#e63946" width="3" align="center"></a-text>
+      <a-text value="-" position="0.05 -0.48 0.01" color="#aaa" width="3" align="center"></a-text>
+      <a-text value="BATERIE" position="0 -0.7 0" color="#5FA8D3" width="4" align="center" rotation="0 0 0"></a-text>
+      <a-text value="BATERIE" position="0 -0.7 0" color="#5FA8D3" width="4" align="center" rotation="0 180 0"></a-text>
+    </a-entity>
+
+    <a-entity id="battery-info" visible="false" position="-2.5 2.5 -2" rotation="0 90 0">
+      <a-plane width="2.5" height="1.5" color="#0D1B2A" material="opacity: 0.95"></a-plane>
+      <a-text value="CHIMIE - Bateria\n\nReactie chimica in interior:\nElectroliti + Electrozi\n= Electroni in miscare!\n\nEnergie chimica --> Energie electrica" position="0 0 0.01" color="#BEE9E8" width="2.2" align="center" baseline="center"></a-text>
+      <a-plane width="2.5" height="0.04" position="0 0.73 0.01" color="#E76F51"></a-plane>
+    </a-entity>
+
+    <a-entity id="switch" position="-0.5 1.0 -1">
+      <a-box id="switch-hit" class="clickable" interactable="action: switch" width="0.6" height="0.7" depth="0.5" material="opacity: 0.001; transparent: true; side: double"></a-box>
+      <a-box width="0.5" height="0.3" depth="0.3" color="#444" material="metalness: 0.5; roughness: 0.4"></a-box>
+      <a-box id="switch-lever" width="0.08" height="0.4" depth="0.08" position="0 0.15 0" color="#e63946" rotation="0 0 -45" material="metalness: 0.6"></a-box>
+      <a-text value="INTRERUPATOR" position="0 -0.45 0" color="#5FA8D3" width="3" align="center"></a-text>
+      <a-text id="switch-label" value="OFF" position="0 -0.6 0" color="#e63946" width="4" align="center"></a-text>
+    </a-entity>
+
+    <a-entity id="switch-info" visible="false" position="-0.5 2.2 -1">
+      <a-plane width="2.5" height="1.5" color="#0D1B2A" material="opacity: 0.95"></a-plane>
+      <a-text value="INFORMATICA - Intrerupator\n\nCircuit INCHIS = ON = 1\nCircuit DESCHIS = OFF = 0\n\nAcesta e un BIT!\nCea mai mica unitate\nde informatie." position="0 0 0.01" color="#BEE9E8" width="2.2" align="center" baseline="center"></a-text>
+      <a-plane width="2.5" height="0.04" position="0 0.73 0.01" color="#7B2CBF"></a-plane>
+    </a-entity>
+
+    <a-entity id="potentiometer" position="1.5 1.0 -1">
+      <a-cylinder id="pot-hit" class="clickable" interactable="action: panel-pot" radius="0.38" height="0.3" rotation="90 0 0" material="opacity: 0.001; transparent: true; side: double"></a-cylinder>
+      <a-cylinder radius="0.3" height="0.2" color="#555" rotation="90 0 0" material="metalness: 0.5; roughness: 0.4"></a-cylinder>
+      <a-ring radius-inner="0.28" radius-outer="0.32" color="#5FA8D3" position="0 0 0.12" material="side: double"></a-ring>
+      <a-cylinder id="pot-knob" radius="0.08" height="0.15" position="0 0 0.15" color="#e63946" material="metalness: 0.6"></a-cylinder>
+      <a-box id="pot-pointer" width="0.02" height="0.12" depth="0.02" position="0 0.05 0.2" color="#FFD700"></a-box>
+      <a-text value="POTENTIOMETRU" position="0 -0.45 0" color="#5FA8D3" width="2.5" align="center"></a-text>
+      <a-text id="pot-label" value="0.0V" position="0 -0.6 0" color="#FFD700" width="4" align="center"></a-text>
+    </a-entity>
+
+    <a-entity id="pot-info" visible="false" position="1.5 2.2 -1">
+      <a-plane width="2.5" height="1.5" color="#0D1B2A" material="opacity: 0.95"></a-plane>
+      <a-text value="ELECTRIC - Potentiometru\n\nRegleaza tensiunea (voltajul)\nin circuit.\n\nClick + sau -\npentru a creste/scadea\ntensiunea.\n\nAtentie: prea mult = !" position="0 0 0.01" color="#BEE9E8" width="2.2" align="center" baseline="center"></a-text>
+      <a-plane width="2.5" height="0.04" position="0 0.73 0.01" color="#5FA8D3"></a-plane>
+    </a-entity>
+
+    <a-entity id="pot-minus" position="0.9 1.0 -0.8">
+      <a-box class="clickable" interactable="action: minus" width="0.32" height="0.32" depth="0.18" material="opacity: 0.001; transparent: true; side: double"></a-box>
+      <!-- corp buton rosu -->
+      <a-box width="0.28" height="0.28" depth="0.1" color="#cc0000" material="shader: flat; color: #cc0000"></a-box>
+      <!-- bara orizontala = minus -->
+      <a-box width="0.16" height="0.04" depth="0.02" position="0 0 0.06" color="#ffffff" material="shader: flat; color: #ffffff"></a-box>
+    </a-entity>
+
+    <a-entity id="pot-plus" position="2.1 1.0 -0.8">
+      <a-box class="clickable" interactable="action: plus" width="0.32" height="0.32" depth="0.18" material="opacity: 0.001; transparent: true; side: double"></a-box>
+      <!-- corp buton rosu -->
+      <a-box width="0.28" height="0.28" depth="0.1" color="#cc0000" material="shader: flat; color: #cc0000"></a-box>
+      <!-- bara orizontala = plus -->
+      <a-box width="0.16" height="0.04" depth="0.02" position="0 0 0.06" color="#ffffff" material="shader: flat; color: #ffffff"></a-box>
+      <!-- bara verticala = plus -->
+      <a-box width="0.04" height="0.16" depth="0.02" position="0 0 0.06" color="#ffffff" material="shader: flat; color: #ffffff"></a-box>
+    </a-entity>
+
+    <a-entity id="bulb" position="2.5 1.3 -2">
+      <a-sphere id="bulb-hit" class="clickable" interactable="action: panel-bulb" radius="0.45" material="opacity: 0.001; transparent: true; side: double"></a-sphere>
+      <!-- Sticla becului: opaca, culoare albastru-alb, garantat vizibila -->
+      <a-sphere id="bulb-glass" radius="0.32"
+        material="shader: flat; color: #a8d5e8">
+      </a-sphere>
+      <!-- Cerc interior mai inchis pentru efect de adancime -->
+      <a-sphere id="bulb-inner" radius="0.22"
+        material="shader: flat; color: #6aaccc">
+      </a-sphere>
+      <!-- Filament: ancorate de baza becului (y=-0.2 = zona de tranzitie sticla/soclu) -->
+      <a-entity id="filament" position="0 -0.1 0">
+        <!-- picioare verticale pornind din soclu -->
+        <a-box width="0.025" height="0.22" depth="0.025" position="-0.05 0.11 0"
+          material="color: #bbbbbb; emissive: #000000; emissiveIntensity: 0"></a-box>
+        <a-box width="0.025" height="0.22" depth="0.025" position="0.05 0.11 0"
+          material="color: #bbbbbb; emissive: #000000; emissiveIntensity: 0"></a-box>
+        <!-- bucla de incalzire -->
+        <a-box width="0.12" height="0.025" depth="0.025" position="0 0.22 0"
+          material="color: #bbbbbb; emissive: #000000; emissiveIntensity: 0"></a-box>
+        <!-- capete sus care se intalnesc -->
+        <a-box width="0.025" height="0.05" depth="0.025" position="-0.03 0.25 0"
+          material="color: #bbbbbb; emissive: #000000; emissiveIntensity: 0"></a-box>
+        <a-box width="0.025" height="0.05" depth="0.025" position="0.03 0.25 0"
+          material="color: #bbbbbb; emissive: #000000; emissiveIntensity: 0"></a-box>
+      </a-entity>
+      <!-- Gat bec + soclu metalic -->
+      <a-cylinder radius="0.1" height="0.12" position="0 -0.33 0" color="#bbbbbb" material="metalness: 0.6; roughness: 0.4"></a-cylinder>
+      <a-cylinder radius="0.12" height="0.15" position="0 -0.47 0" color="#888" material="metalness: 0.8; roughness: 0.2"></a-cylinder>
+      <a-light id="bulb-light" type="point" color="#FFD700" intensity="0" distance="10" position="0 0 0"></a-light>
+      <a-text value="BEC" position="0 -0.8 0" color="#5FA8D3" width="3" align="center" rotation="0 -90 0"></a-text>
+    </a-entity>
+
+    <a-entity id="bulb-info" visible="false" position="2.5 2.5 -2" rotation="0 -90 0">
+      <a-plane width="2.5" height="1.5" color="#0D1B2A" material="opacity: 0.95"></a-plane>
+      <a-text value="ELECTRIC - Becul\n\nTransforma energia electrica\nin lumina si caldura.\n\nFilamentul se incalzeste\ncand curentul trece prin el.\n\nMai multa tensiune =\nmai multa lumina!" position="0 0 0.01" color="#BEE9E8" width="2.2" align="center" baseline="center"></a-text>
+      <a-plane width="2.5" height="0.04" position="0 0.73 0.01" color="#5FA8D3"></a-plane>
+    </a-entity>
+
+    <a-entity id="explosion" visible="false" position="2.5 1.3 -2">
+      <!-- Scantei -->
+      <a-sphere class="spark" radius="0.06" color="#FFD700" position="0.2 0.3 0.1"></a-sphere>
+      <a-sphere class="spark" radius="0.05" color="#FF4500" position="-0.3 0.2 -0.1"></a-sphere>
+      <a-sphere class="spark" radius="0.07" color="#FFD700" position="0.1 -0.2 0.3"></a-sphere>
+      <a-sphere class="spark" radius="0.04" color="#FF6347" position="-0.1 0.4 -0.2"></a-sphere>
+      <a-sphere class="spark" radius="0.06" color="#FFA500" position="0.3 0.1 0.2"></a-sphere>
+      <a-sphere class="spark" radius="0.05" color="#FF4500" position="-0.2 -0.3 0.1"></a-sphere>
+      <a-sphere class="spark" radius="0.08" color="#FFD700" position="0 0.35 -0.15"></a-sphere>
+      <a-sphere class="spark" radius="0.04" color="#FF6347" position="0.25 -0.1 -0.25"></a-sphere>
+      <!-- Cioburi de sticla -->
+      <a-box class="glass-shard" width="0.14" height="0.08" depth="0.01" position="0.15 0.1 0"
+        rotation="0 0 30" material="color: #c8e8ff; opacity: 0.85; transparent: true; side: double; emissive: #aaddff; emissiveIntensity: 0.5"></a-box>
+      <a-box class="glass-shard" width="0.12" height="0.09" depth="0.01" position="-0.15 0.05 0.1"
+        rotation="20 0 -45" material="color: #ddeeff; opacity: 0.85; transparent: true; side: double; emissive: #aaddff; emissiveIntensity: 0.5"></a-box>
+      <a-box class="glass-shard" width="0.1" height="0.07" depth="0.01" position="0 0.2 -0.15"
+        rotation="-10 30 15" material="color: #c8e8ff; opacity: 0.85; transparent: true; side: double; emissive: #aaddff; emissiveIntensity: 0.5"></a-box>
+      <a-box class="glass-shard" width="0.13" height="0.06" depth="0.01" position="-0.1 -0.1 -0.2"
+        rotation="15 -20 60" material="color: #ddeeff; opacity: 0.85; transparent: true; side: double; emissive: #aaddff; emissiveIntensity: 0.5"></a-box>
+      <a-box class="glass-shard" width="0.09" height="0.1" depth="0.01" position="0.2 -0.05 -0.1"
+        rotation="-30 10 -20" material="color: #c8e8ff; opacity: 0.85; transparent: true; side: double; emissive: #aaddff; emissiveIntensity: 0.5"></a-box>
+      <a-box class="glass-shard" width="0.11" height="0.07" depth="0.01" position="-0.18 0.15 -0.05"
+        rotation="10 40 45" material="color: #ddeeff; opacity: 0.85; transparent: true; side: double; emissive: #aaddff; emissiveIntensity: 0.5"></a-box>
+      <!-- Filament rupt vizibil in explozie -->
+      <a-entity id="filament-broken" visible="true">
+        <a-box width="0.025" height="0.14" depth="0.025" position="-0.05 0.05 0"
+          material="color: #ffffff; emissive: #ffffff; emissiveIntensity: 3"></a-box>
+        <a-box width="0.025" height="0.14" depth="0.025" position="0.05 0.07 0"
+          material="color: #ffffff; emissive: #ffffff; emissiveIntensity: 3"></a-box>
+        <a-box width="0.06" height="0.025" depth="0.025" position="-0.02 0.12 0"
+          rotation="0 0 20" material="color: #ffffff; emissive: #ffffff; emissiveIntensity: 3"></a-box>
+      </a-entity>
+      <!-- Fum -->
+      <a-sphere id="smoke1" radius="0.5" color="#666" material="opacity: 0.6; transparent: true" position="0 0.5 0"></a-sphere>
+      <a-sphere id="smoke2" radius="0.4" color="#444" material="opacity: 0.5; transparent: true" position="0.2 0.8 0.1"></a-sphere>
+    </a-entity>
+
+    <a-entity id="electrons" visible="false">
+      <a-sphere class="electron" radius="0.08" color="#00BFFF" material="emissive: #00BFFF; emissiveIntensity: 2; shader: flat"></a-sphere>
+      <a-sphere class="electron" radius="0.08" color="#00BFFF" material="emissive: #00BFFF; emissiveIntensity: 2; shader: flat"></a-sphere>
+      <a-sphere class="electron" radius="0.08" color="#00BFFF" material="emissive: #00BFFF; emissiveIntensity: 2; shader: flat"></a-sphere>
+      <a-sphere class="electron" radius="0.08" color="#00BFFF" material="emissive: #00BFFF; emissiveIntensity: 2; shader: flat"></a-sphere>
+      <a-sphere class="electron" radius="0.08" color="#00BFFF" material="emissive: #00BFFF; emissiveIntensity: 2; shader: flat"></a-sphere>
+    </a-entity>
+
+    <a-entity position="-4 2.5 -2" rotation="0 30 0">
+      <a-plane width="2.2" height="2.8" color="#0D1B2A" material="opacity: 0.95"></a-plane>
+      <a-text value="BIOLOGIE\nStructura cablului" position="0 1.1 0.01" color="#2d6a4f" width="2" align="center" font="mozillavr"></a-text>
+      <a-circle radius="0.5" color="#666" position="0 0.2 0.01"></a-circle>
+      <a-circle radius="0.38" color="#2d6a4f" position="0 0.2 0.02"></a-circle>
+      <a-circle radius="0.22" color="#c55a11" position="0 0.2 0.03"></a-circle>
+      <a-text value="Manta protectie" position="0.7 0.7 0.01" color="#999" width="1.5" align="left"></a-text>
+      <a-text value="Izolatie cauciuc" position="0.7 0.4 0.01" color="#2d6a4f" width="1.5" align="left"></a-text>
+      <a-text value="Conductor cupru" position="0.7 0.1 0.01" color="#c55a11" width="1.5" align="left"></a-text>
+      <a-text value="Cauciucul natural provine\ndin arborele Hevea\nbrasiliensis (latex).\nNu conduce curentul =\nizolator perfect!" position="0 -0.7 0.01" color="#BEE9E8" width="1.8" align="center"></a-text>
+      <a-plane width="2.2" height="0.04" position="0 1.38 0.01" color="#2d6a4f"></a-plane>
+    </a-entity>
+
+    <a-entity position="4 2.5 -2" rotation="0 -30 0">
+      <a-plane width="2.2" height="2.8" color="#0D1B2A" material="opacity: 0.95"></a-plane>
+      <a-text value="INFORMATICA\nDe la circuit\nla calculator" position="0 1.05 0.01" color="#7B2CBF" width="1.8" align="center" font="mozillavr"></a-text>
+      <a-text value="Circuit INCHIS = 1 (ON)\nCircuit DESCHIS = 0 (OFF)\n\nAcesta e un BIT!\n\nMiliarde de circuite\nON/OFF formeaza\nun PROCESOR.\n\nPorti logice:\nAND, OR, NOT" position="0 -0.2 0.01" color="#BEE9E8" width="1.8" align="center"></a-text>
+      <a-plane width="2.2" height="0.04" position="0 1.38 0.01" color="#7B2CBF"></a-plane>
+    </a-entity>
+
+    <a-entity id="rig" position="0 1.6 1">
+      <a-camera></a-camera>
+    </a-entity>
+
+  </a-scene>
+</body>
+</html>
